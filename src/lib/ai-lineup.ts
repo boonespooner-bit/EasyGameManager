@@ -138,9 +138,24 @@ async function callAnthropic(
     throw new Error(`Anthropic API ${res.status}: ${body.slice(0, 500)}`);
   }
   const data = await res.json();
-  const text = data?.content?.[0]?.text;
-  if (typeof text !== "string") throw new Error("Anthropic returned no text content");
-  return text;
+  // Find the first text block anywhere in content — the response may start
+  // with a thinking block or other non-text block depending on the model.
+  const blocks = Array.isArray(data?.content) ? data.content : [];
+  const textBlock = blocks.find(
+    (b: unknown): b is { type: string; text: string } =>
+      typeof b === "object" &&
+      b !== null &&
+      (b as { type?: unknown }).type === "text" &&
+      typeof (b as { text?: unknown }).text === "string",
+  );
+  if (!textBlock) {
+    const stop = data?.stop_reason ?? "unknown";
+    const types = blocks.map((b: { type?: string }) => b?.type ?? "?").join(",");
+    throw new Error(
+      `Anthropic returned no text content (stop_reason=${stop}, blocks=[${types}])`,
+    );
+  }
+  return textBlock.text;
 }
 
 function parseResponse(text: string): {
