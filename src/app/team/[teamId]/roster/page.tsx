@@ -50,6 +50,8 @@ export default function RosterPage() {
   const [editingPlayer, setEditingPlayer] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState("");
   const [showInvite, setShowInvite] = useState(false);
+  const [inviteLink, setInviteLink] = useState<{ email: string; url: string } | null>(null);
+  const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -503,19 +505,65 @@ export default function RosterPage() {
             />
             <button
               onClick={async () => {
-                await fetch(`/api/teams/${teamId}/coaches`, {
+                const res = await fetch(`/api/teams/${teamId}/coaches`, {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ email: inviteEmail, role: "assistant_coach" }),
                 });
+                const data = await res.json().catch(() => ({}));
+                const invitedEmail = inviteEmail;
                 setInviteEmail("");
                 setShowInvite(false);
+                if (res.ok && data.inviteLink) {
+                  setInviteLink({ email: invitedEmail, url: data.inviteLink });
+                  setInviteLinkCopied(false);
+                }
                 fetchTeam();
               }}
               className="bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-green-600"
             >
               Invite
             </button>
+          </div>
+        )}
+
+        {inviteLink && (
+          <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-4">
+            <div className="flex items-start justify-between gap-3 mb-2">
+              <div>
+                <div className="text-sm font-semibold text-amber-900">
+                  Send this link to {inviteLink.email}
+                </div>
+                <div className="text-xs text-amber-700 mt-0.5">
+                  It lets them set their password. Expires in 24 hours.
+                </div>
+              </div>
+              <button
+                onClick={() => setInviteLink(null)}
+                className="text-amber-700 hover:text-amber-900 text-sm"
+                aria-label="Dismiss"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                readOnly
+                value={inviteLink.url}
+                onFocus={(e) => e.currentTarget.select()}
+                className="flex-1 bg-white border border-amber-300 rounded px-2 py-1.5 text-xs font-mono text-gray-700"
+              />
+              <button
+                onClick={async () => {
+                  await navigator.clipboard.writeText(inviteLink.url);
+                  setInviteLinkCopied(true);
+                  setTimeout(() => setInviteLinkCopied(false), 2000);
+                }}
+                className="bg-amber-600 hover:bg-amber-500 text-white px-3 py-1.5 rounded text-xs font-medium"
+              >
+                {inviteLinkCopied ? "Copied" : "Copy"}
+              </button>
+            </div>
           </div>
         )}
 

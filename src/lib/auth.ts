@@ -3,6 +3,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import { PrismaAdapter } from "@next-auth/prisma-adapter";
 import { prisma } from "./prisma";
+import { isAdminEmail } from "./admin";
 import bcrypt from "bcryptjs";
 
 export const authOptions: NextAuthOptions = {
@@ -24,23 +25,19 @@ export const authOptions: NextAuthOptions = {
             where: { email: credentials.email },
           });
 
-          if (existing && existing.hashedPassword) {
-            throw new Error("Account already exists. Please sign in.");
+          if (existing) {
+            if (existing.hashedPassword) {
+              throw new Error("Account already exists. Please sign in.");
+            }
+            // Passwordless account exists — this is an invited coach.
+            // They must claim it via the reset link, not by signing up,
+            // so someone else can't race them and take the account.
+            throw new Error(
+              "This email has a pending invite. Use the invite link your coach sent to set your password.",
+            );
           }
 
           const hashed = await bcrypt.hash(credentials.password, 12);
-
-          if (existing && !existing.hashedPassword) {
-            const user = await prisma.user.update({
-              where: { id: existing.id },
-              data: {
-                hashedPassword: hashed,
-                name: credentials.name || existing.name,
-              },
-            });
-            return { id: user.id, email: user.email, name: user.name };
-          }
-
           const user = await prisma.user.create({
             data: {
               email: credentials.email,
@@ -79,7 +76,9 @@ export const authOptions: NextAuthOptions = {
     },
     async session({ session, token }) {
       if (session.user) {
-        (session.user as { id?: string }).id = token.userId as string;
+        const u = session.user as { id?: string; isAdmin?: boolean };
+        u.id = token.userId as string;
+        u.isAdmin = isAdminEmail(session.user.email);
         const dbUser = await prisma.user.findUnique({
           where: { id: token.userId as string },
           select: { name: true },

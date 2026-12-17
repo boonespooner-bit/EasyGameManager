@@ -3,7 +3,6 @@
 import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { useState } from "react";
-import { OWNER_EMAIL } from "@/lib/admin";
 
 export default function Navbar() {
   const { data: session, update } = useSession();
@@ -13,7 +12,8 @@ export default function Navbar() {
 
   if (!session) return null;
 
-  const isOwner = session.user?.email?.toLowerCase() === OWNER_EMAIL.toLowerCase();
+  const isAdmin =
+    (session.user as { isAdmin?: boolean } | undefined)?.isAdmin === true;
 
   const saveName = async () => {
     if (!newName.trim() || saving) return;
@@ -37,7 +37,7 @@ export default function Navbar() {
           Easy Game Manager
         </Link>
         <div className="flex items-center gap-4">
-          {isOwner && (
+          {isAdmin && (
             <Link
               href="/admin"
               className="text-sm bg-amber-600 hover:bg-amber-500 px-3 py-1 rounded transition-colors font-semibold"

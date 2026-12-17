@@ -10,7 +10,8 @@
     "start": "next start",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "reset-link": "node scripts/reset-link.mjs"
   },
   "dependencies": {
     "@next-auth/prisma-adapter": "^1.0.7",

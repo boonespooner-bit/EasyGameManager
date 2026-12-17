@@ -4,7 +4,6 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
-import { OWNER_EMAIL } from "@/lib/admin";
 
 interface AdminUser {
   id: string;
@@ -49,13 +48,16 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedTeam, setExpandedTeam] = useState<string | null>(null);
+  const [resetLink, setResetLink] = useState<{ email: string; url: string } | null>(null);
+  const [resetting, setResetting] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const fetchData = useCallback(async () => {
     const res = await fetch("/api/admin/overview");
     if (res.ok) {
       setData(await res.json());
     } else if (res.status === 403) {
-      setError("This view is only available to the account owner.");
+      setError("This view is only available to admins.");
     } else {
       setError("Failed to load admin data.");
     }
@@ -65,15 +67,47 @@ export default function AdminPage() {
   useEffect(() => {
     if (status === "unauthenticated") router.push("/login");
     if (status === "authenticated") {
-      const email = session?.user?.email?.toLowerCase();
-      if (email !== OWNER_EMAIL.toLowerCase()) {
-        setError("This view is only available to the account owner.");
+      const isAdmin =
+        (session?.user as { isAdmin?: boolean } | undefined)?.isAdmin === true;
+      if (!isAdmin) {
+        setError("This view is only available to admins.");
         setLoading(false);
         return;
       }
       fetchData();
     }
   }, [status, router, fetchData, session]);
+
+  const currentEmail = session?.user?.email?.toLowerCase();
+
+  const handleReset = async (email: string) => {
+    setResetting(email);
+    setCopied(false);
+    const res = await fetch("/api/admin/reset-link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setResetLink({ email, url: data.url });
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert(err.error || "Failed to create reset link");
+    }
+    setResetting(null);
+  };
+
+  const copyLink = async () => {
+    if (!resetLink) return;
+    try {
+      await navigator.clipboard.writeText(resetLink.url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
 
   if (loading) {
     return <div className="flex items-center justify-center py-20 text-gray-400">Loading...</div>;
@@ -131,6 +165,7 @@ export default function AdminPage() {
                 <th className="text-left px-4 py-2 text-xs font-semibold text-gray-500 uppercase">Email</th>
                 <th className="text-left px-4 py-2 text-xs font-semibold text-gray-500 uppercase">Signed Up</th>
                 <th className="text-left px-4 py-2 text-xs font-semibold text-gray-500 uppercase">Teams</th>
+                <th className="text-right px-4 py-2 text-xs font-semibold text-gray-500 uppercase">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -138,9 +173,9 @@ export default function AdminPage() {
                 <tr key={u.id} className="border-b last:border-0 hover:bg-gray-50">
                   <td className="px-4 py-2 font-medium text-gray-900">
                     {u.name || <span className="text-gray-400 italic">no name</span>}
-                    {u.email.toLowerCase() === OWNER_EMAIL.toLowerCase() && (
+                    {u.email.toLowerCase() === currentEmail && (
                       <span className="ml-2 text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-bold uppercase">
-                        Owner
+                        You
                       </span>
                     )}
                   </td>
@@ -166,11 +201,21 @@ export default function AdminPage() {
                       </div>
                     )}
                   </td>
+                  <td className="px-4 py-2 text-right">
+                    <button
+                      onClick={() => handleReset(u.email)}
+                      disabled={resetting === u.email}
+                      className="text-xs bg-amber-100 hover:bg-amber-200 text-amber-800 border border-amber-200 px-2 py-1 rounded disabled:opacity-50"
+                      title="Generate a one-time reset link"
+                    >
+                      {resetting === u.email ? "Creating..." : "Reset password"}
+                    </button>
+                  </td>
                 </tr>
               ))}
               {data.users.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="px-4 py-8 text-center text-gray-400 italic">
+                  <td colSpan={5} className="px-4 py-8 text-center text-gray-400 italic">
                     No users yet.
                   </td>
                 </tr>
@@ -279,6 +324,38 @@ export default function AdminPage() {
           )}
         </div>
       </section>
+
+      {/* Reset link modal */}
+      {resetLink && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6">
+            <h3 className="text-lg font-bold text-gray-900 mb-1">Reset link for {resetLink.email}</h3>
+            <p className="text-sm text-gray-500 mb-4">
+              Send this link by text or email. It&apos;s single-use and expires in 24 hours.
+              Don&apos;t share it in a public channel.
+            </p>
+            <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 mb-4 break-all text-xs font-mono text-gray-700">
+              {resetLink.url}
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                onClick={() => setResetLink(null)}
+                className="px-4 py-2 text-sm rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
+              >
+                Close
+              </button>
+              <button
+                onClick={copyLink}
+                className={`px-4 py-2 text-sm rounded-lg font-medium text-white ${
+                  copied ? "bg-green-600" : "bg-amber-600 hover:bg-amber-500"
+                }`}
+              >
+                {copied ? "Copied!" : "Copy link"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
