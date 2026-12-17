@@ -100,6 +100,14 @@ export default function GamePlanPage() {
   const [savingSandlot, setSavingSandlot] = useState(false);
   const [showPrintMenu, setShowPrintMenu] = useState(false);
   const [teamGames, setTeamGames] = useState<{ id: string; opponent: string; date: string; isLocked: boolean }[]>([]);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiMessage, setAiMessage] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiProposal, setAiProposal] = useState<{
+    explanation: string;
+    warnings: string[];
+  } | null>(null);
 
   const fetchGame = useCallback(async (restoreHeldPositions = true) => {
     const res = await fetch(`/api/teams/${teamId}/games/${gameId}`);
@@ -629,10 +637,57 @@ export default function GamePlanPage() {
     setSuggesting(false);
   };
 
+  const handleAskAi = async () => {
+    if (!aiMessage.trim() || aiLoading) return;
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const res = await fetch(`/api/teams/${teamId}/games/${gameId}/ask-ai`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: aiMessage }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAiError(data.error || "AI request failed");
+        setAiLoading(false);
+        return;
+      }
+      const mapped: Assignment[] = data.proposedGrid.map(
+        (s: { playerId: string; playerName: string; inning: number; position: string }) => {
+          const player = game?.team.players.find((p) => p.id === s.playerId);
+          return {
+            playerId: s.playerId,
+            playerName: s.playerName,
+            playerFirstName: player?.firstName || s.playerName.split(" ")[0],
+            jerseyNumber: player?.jerseyNumber,
+            inning: s.inning,
+            position: s.position as FieldPosition,
+          };
+        },
+      );
+      setSuggestedAssignments(mapped);
+      setAiProposal({ explanation: data.explanation, warnings: data.warnings || [] });
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : "AI request failed");
+    }
+    setAiLoading(false);
+  };
+
+  const resetAiPanel = () => {
+    setAiOpen(false);
+    setAiMessage("");
+    setAiError(null);
+    setAiProposal(null);
+  };
+
   const handleAcceptSuggestions = async () => {
     if (!suggestedAssignments) return;
     setAssignments(suggestedAssignments);
     setSuggestedAssignments(null);
+    setAiProposal(null);
+    setAiOpen(false);
+    setAiMessage("");
     setHeldPositions([]);
 
     setSaving(true);
@@ -862,6 +917,18 @@ export default function GamePlanPage() {
           )}
           {!game.isLocked && (
             <button
+              onClick={() => setAiOpen(!aiOpen)}
+              className={`text-sm px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                aiOpen
+                  ? "bg-sky-100 text-sky-700 hover:bg-sky-200"
+                  : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+              }`}
+            >
+              Ask AI
+            </button>
+          )}
+          {!game.isLocked && (
+            <button
               onClick={() => setPitchingMode(!pitchingMode)}
               className={`text-sm px-3 py-1.5 rounded-lg font-medium transition-colors ${
                 pitchingMode
@@ -1084,6 +1151,92 @@ export default function GamePlanPage() {
         </div>
       )}
 
+      {/* Ask AI Panel */}
+      {aiOpen && !game.isLocked && (
+        <div className="no-print bg-white border border-sky-200 rounded-lg p-4 mb-4 shadow-sm">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h3 className="text-sm font-semibold text-sky-800">Ask AI for changes</h3>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Describe the lineup changes you want. The AI proposes a grid; you review and apply.
+                First names are used (no last names sent).
+              </p>
+            </div>
+            <button
+              onClick={resetAiPanel}
+              className="text-xs text-gray-500 hover:text-gray-700"
+            >
+              Close
+            </button>
+          </div>
+
+          <textarea
+            value={aiMessage}
+            onChange={(e) => setAiMessage(e.target.value)}
+            placeholder='e.g. "Sit Kailer innings 1 and 6. Cycle him through RF, LF, 2B for the rest. Give Henry two innings at 2B."'
+            rows={4}
+            disabled={aiLoading}
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500 focus:border-transparent outline-none resize-none"
+          />
+
+          <div className="flex items-center justify-between mt-3">
+            <div className="text-xs text-gray-400">
+              {aiMessage.length} / 2000
+            </div>
+            <div className="flex gap-2">
+              {aiProposal && (
+                <button
+                  onClick={() => {
+                    setSuggestedAssignments(null);
+                    setAiProposal(null);
+                    setAiError(null);
+                  }}
+                  disabled={aiLoading}
+                  className="text-sm px-3 py-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200"
+                >
+                  Clear proposal
+                </button>
+              )}
+              <button
+                onClick={handleAskAi}
+                disabled={aiLoading || !aiMessage.trim()}
+                className="text-sm px-4 py-1.5 rounded-lg font-medium bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                {aiLoading ? "Thinking..." : aiProposal ? "Ask again" : "Ask"}
+              </button>
+            </div>
+          </div>
+
+          {aiError && (
+            <div className="mt-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg px-3 py-2">
+              {aiError}
+            </div>
+          )}
+
+          {aiProposal && (
+            <div className="mt-3 border-t border-sky-100 pt-3 space-y-2">
+              <div className="text-sm text-gray-700">
+                <span className="text-xs font-semibold text-sky-700 uppercase tracking-wide">
+                  AI&apos;s plan (not yet saved)
+                </span>
+                <p className="mt-1">{aiProposal.explanation}</p>
+              </div>
+              {aiProposal.warnings.length > 0 && (
+                <ul className="list-disc pl-5 text-xs text-amber-700 space-y-0.5">
+                  {aiProposal.warnings.map((w, i) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
+              )}
+              <div className="text-xs text-gray-500">
+                The proposed grid is in the preview modal. Click <b>Accept Suggestions</b> there
+                to save it, or <b>Dismiss</b> to throw it away.
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Sandlot Rules Panel */}
       {sandlotOpen && !game.isLocked && (
         <div className="no-print bg-white border border-amber-200 rounded-lg p-4 mb-4 shadow-sm">
@@ -1283,12 +1436,21 @@ export default function GamePlanPage() {
           <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full mx-4">
             <div className="flex items-center justify-between p-4 border-b border-gray-200">
               <div>
-                <h3 className="text-lg font-bold text-gray-900">Suggested Lineup</h3>
-                <p className="text-sm text-gray-500">Based on coaching patterns from previous games</p>
+                <h3 className="text-lg font-bold text-gray-900">
+                  {aiProposal ? "AI Proposed Lineup (not yet saved)" : "Suggested Lineup"}
+                </h3>
+                <p className="text-sm text-gray-500">
+                  {aiProposal
+                    ? "Review the grid and click Accept to save, or Dismiss to throw it away."
+                    : "Based on coaching patterns from previous games"}
+                </p>
               </div>
               <div className="flex gap-2">
                 <button
-                  onClick={() => setSuggestedAssignments(null)}
+                  onClick={() => {
+                    setSuggestedAssignments(null);
+                    setAiProposal(null);
+                  }}
                   className="px-4 py-2 text-sm rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 transition-colors"
                 >
                   Dismiss

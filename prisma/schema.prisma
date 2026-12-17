@@ -170,3 +170,15 @@ model GameBall {
   game     Game   @relation(fields: [gameId], references: [id], onDelete: Cascade)
   player   Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
 }
+
+// One row per "Ask for changes" AI call. Used to enforce a per-team daily
+// cap so a buggy loop or curious coach can't run up the API bill. Not tied
+// by foreign key so a team/user deletion doesn't need cascade bookkeeping.
+model AiRequestLog {
+  id        String   @id @default(cuid())
+  teamId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@index([teamId, createdAt])
+}
