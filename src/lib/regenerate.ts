@@ -2,6 +2,21 @@ import { prisma } from "@/lib/prisma";
 import { generateGamePlan, buildSeasonHistory } from "@/lib/algorithm";
 import { playedAssignments } from "@/lib/playedInnings";
 
+export type HeldPosition = { playerId: string; inning: number; position: string };
+
+// Pure helper: given a game's current held positions and the set of player ids
+// that will be on the roster for the regenerated game, return the holds that
+// should survive. A hold whose player isn't on the roster anymore is dropped
+// because the algorithm couldn't satisfy it anyway.
+export function survivingHeldPositions(
+  existing: HeldPosition[] | null | undefined,
+  rosterPlayerIds: Iterable<string>,
+): HeldPosition[] {
+  if (!existing || existing.length === 0) return [];
+  const ids = new Set(rosterPlayerIds);
+  return existing.filter((h) => ids.has(h.playerId));
+}
+
 // Regenerate the lineup for every unlocked game on the team.
 // Called after any roster mutation (add/edit/delete) so unlocked games reflect
 // the current roster. Locked games are untouched. Respects each game's sandlot
@@ -51,6 +66,13 @@ export async function regenerateFutureGames(teamId: string) {
     const excludedIds = new Set(exclusions.map((e) => e.playerId));
     const availablePlayers = rosterPlayers.filter((p) => !excludedIds.has(p.id));
     const gamePlayers = [...availablePlayers, ...gamePoolPlayers];
+    const gamePlayerIds = new Set(gamePlayers.map((p) => p.id));
+
+    // Keep any held positions whose player is still on this game's roster;
+    // drop the rest. A held slot for a removed player would be impossible
+    // to satisfy, so the algorithm would just ignore it anyway.
+    const existingHeld = game.heldPositions as HeldPosition[] | null;
+    const survivingHeld = survivingHeldPositions(existingHeld, gamePlayerIds);
 
     const seasonHistory = buildSeasonHistory(cumulativeHistory);
     const playersWithRatings = gamePlayers.map((p) => ({
@@ -67,7 +89,7 @@ export async function regenerateFutureGames(teamId: string) {
       playersWithRatings,
       seasonHistory,
       undefined,
-      undefined,
+      survivingHeld.length > 0 ? survivingHeld : undefined,
       undefined,
       {
         disabledPositions: sandlotOn ? ((game.disabledPositions as string[] | null) ?? []) : [],
@@ -86,11 +108,12 @@ export async function regenerateFutureGames(teamId: string) {
       })),
     });
 
-    // Also clear held positions — roster change invalidates them
+    // Persist the surviving held positions so the coach's manual/AI edits
+    // keep their "locked" status after this regeneration.
     try {
       await prisma.game.update({
         where: { id: game.id },
-        data: { heldPositions: [] },
+        data: { heldPositions: survivingHeld },
       });
     } catch { /* ignore */ }
 
