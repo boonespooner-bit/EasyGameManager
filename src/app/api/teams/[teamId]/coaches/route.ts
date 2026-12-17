@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { createResetToken } from "@/lib/reset-tokens";
 
 export async function POST(
   req: NextRequest,
@@ -29,10 +30,16 @@ export async function POST(
   }
 
   // Find or create user by email
-  let invitedUser = await prisma.user.findUnique({ where: { email } });
+  const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+  if (!normalizedEmail.includes("@")) {
+    return NextResponse.json({ error: "Valid email required" }, { status: 400 });
+  }
+
+  let invitedUser = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+  const isNewUser = !invitedUser;
   if (!invitedUser) {
     invitedUser = await prisma.user.create({
-      data: { email, name: email.split("@")[0] },
+      data: { email: normalizedEmail, name: normalizedEmail.split("@")[0] },
     });
   }
 
@@ -48,7 +55,16 @@ export async function POST(
     include: { user: { select: { name: true, email: true } } },
   });
 
-  return NextResponse.json(newMember, { status: 201 });
+  // For a brand-new, passwordless account, hand the inviter a single-use
+  // reset link so the invited coach can claim the account safely instead
+  // of racing to sign up with their own email.
+  let inviteLink: string | undefined;
+  if (isNewUser || !invitedUser.hashedPassword) {
+    const { url } = await createResetToken(normalizedEmail);
+    inviteLink = url;
+  }
+
+  return NextResponse.json({ ...newMember, inviteLink }, { status: 201 });
 }
 
 export async function DELETE(
