@@ -128,7 +128,10 @@ async function callAnthropic(
     },
     body: JSON.stringify({
       model,
-      max_tokens: 4096,
+      // A full 6-inning grid for 13 players is ~80 lines of JSON plus
+      // the explanation — 4k tokens was cutting off mid-string. 16k
+      // leaves comfortable headroom for longer rosters and explanations.
+      max_tokens: 16000,
       system,
       messages: [{ role: "user", content: user }],
     }),
@@ -153,6 +156,11 @@ async function callAnthropic(
     const types = blocks.map((b: { type?: string }) => b?.type ?? "?").join(",");
     throw new Error(
       `Anthropic returned no text content (stop_reason=${stop}, blocks=[${types}])`,
+    );
+  }
+  if (data?.stop_reason === "max_tokens") {
+    throw new Error(
+      "The AI's response was cut off because it hit the output-token limit. Try a shorter request, or ask your admin to raise max_tokens.",
     );
   }
   return textBlock.text;
