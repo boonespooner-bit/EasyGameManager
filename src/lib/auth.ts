@@ -79,6 +79,11 @@ export const authOptions: NextAuthOptions = {
         const u = session.user as { id?: string; isAdmin?: boolean };
         u.id = token.userId as string;
         u.isAdmin = isAdminEmail(session.user.email);
+        const dbUser = await prisma.user.findUnique({
+          where: { id: token.userId as string },
+          select: { name: true },
+        });
+        if (dbUser) session.user.name = dbUser.name;
       }
       return session;
     },

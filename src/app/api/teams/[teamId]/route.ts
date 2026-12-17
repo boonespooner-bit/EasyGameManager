@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { countPlayedPositions } from "@/lib/playedInnings";
 
 export async function GET(
   _req: NextRequest,
@@ -50,7 +51,49 @@ export async function GET(
     gameBallCounts = Object.entries(countMap).map(([playerId, count]) => ({ playerId, count }));
   } catch { /* table may not exist */ }
 
-  return NextResponse.json({ ...filtered, gameBallCounts });
+  // Innings pitched per player across locked games, counting only innings actually played
+  const lockedGames = await prisma.game.findMany({
+    where: { teamId, isLocked: true },
+    select: {
+      inningsPlayed: true,
+      inningsPlanned: true,
+      innings: { where: { position: "P" }, select: { playerId: true, inning: true, position: true } },
+    },
+  });
+  const pitchingInnings = Object.entries(countPlayedPositions(lockedGames))
+    .map(([playerId, counts]) => ({ playerId, count: counts.P }));
+
+  return NextResponse.json({ ...filtered, gameBallCounts, pitchingInnings });
+}
+
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: Promise<{ teamId: string }> },
+) {
+  const session = await getServerSession(authOptions);
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { teamId } = await params;
+  const userId = (session.user as { id: string }).id;
+
+  const member = await prisma.teamMember.findUnique({
+    where: { userId_teamId: { userId, teamId } },
+  });
+  if (!member || member.role !== "head_coach") {
+    return NextResponse.json({ error: "Only the head coach can rename a team" }, { status: 403 });
+  }
+
+  const { name } = await req.json();
+  if (!name || typeof name !== "string" || !name.trim()) {
+    return NextResponse.json({ error: "Team name is required" }, { status: 400 });
+  }
+
+  const team = await prisma.team.update({
+    where: { id: teamId },
+    data: { name: name.trim() },
+  });
+
+  return NextResponse.json(team);
 }
 
 export async function DELETE(

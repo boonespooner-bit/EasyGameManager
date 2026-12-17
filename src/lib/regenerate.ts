@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { generateGamePlan, buildSeasonHistory } from "@/lib/algorithm";
+import { playedAssignments } from "@/lib/playedInnings";
 
 // Regenerate the lineup for every unlocked game on the team.
 // Called after any roster mutation (add/edit/delete) so unlocked games reflect
@@ -26,7 +27,7 @@ export async function regenerateFutureGames(teamId: string) {
   if (rosterPlayers.length === 0) return;
 
   const pastAssignments = lockedGames.map((g) =>
-    g.innings.map((i) => ({ playerId: i.playerId, inning: i.inning, position: i.position })),
+    playedAssignments(g).map((i) => ({ playerId: i.playerId, inning: i.inning, position: i.position })),
   );
 
   let cumulativeHistory = pastAssignments;
@@ -59,13 +60,9 @@ export async function regenerateFutureGames(teamId: string) {
       ratings: p.ratings.map((r) => ({ position: r.position, rating: r.rating })),
     }));
 
-    const gameWithSandlot = game as unknown as {
-      sandlotRules?: boolean;
-      extraOutfielder?: boolean;
-      disabledPositions?: string[] | null;
-    };
-    const sandlotOn = !!gameWithSandlot.sandlotRules;
+    const sandlotOn = !!game.sandlotRules;
 
+    const gameInnings = game.inningsPlanned ?? 6;
     const newAssignments = generateGamePlan(
       playersWithRatings,
       seasonHistory,
@@ -73,8 +70,9 @@ export async function regenerateFutureGames(teamId: string) {
       undefined,
       undefined,
       {
-        disabledPositions: sandlotOn ? (gameWithSandlot.disabledPositions ?? []) : [],
-        extraOutfielder: sandlotOn ? !!gameWithSandlot.extraOutfielder : false,
+        disabledPositions: sandlotOn ? ((game.disabledPositions as string[] | null) ?? []) : [],
+        extraOutfielder: sandlotOn ? !!game.extraOutfielder : false,
+        inningsCount: gameInnings,
       },
     );
 

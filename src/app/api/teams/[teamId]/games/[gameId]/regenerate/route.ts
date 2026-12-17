@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { generateGamePlan, buildSeasonHistory } from "@/lib/algorithm";
+import { playedAssignments } from "@/lib/playedInnings";
 
 export async function POST(
   req: NextRequest,
@@ -63,7 +64,7 @@ export async function POST(
     include: { innings: true },
   });
   const pastAssignments = lockedGames.map((g) =>
-    g.innings.map((i) => ({ playerId: i.playerId, inning: i.inning, position: i.position })),
+    playedAssignments(g).map((i) => ({ playerId: i.playerId, inning: i.inning, position: i.position })),
   );
   const seasonHistory = buildSeasonHistory(pastAssignments);
 
@@ -74,14 +75,9 @@ export async function POST(
     ratings: p.ratings.map((r) => ({ position: r.position, rating: r.rating })),
   }));
 
-  const gameWithSandlot = game as unknown as {
-    sandlotRules?: boolean;
-    extraOutfielder?: boolean;
-    disabledPositions?: string[] | null;
-  };
-  const sandlotOn = !!gameWithSandlot.sandlotRules;
+  const sandlotOn = !!game.sandlotRules;
 
-  // Regenerate with locked pitchers and locked positions
+  const gameInnings = game.inningsPlanned ?? 6;
   const newAssignments = generateGamePlan(
     playersWithRatings,
     seasonHistory,
@@ -89,8 +85,9 @@ export async function POST(
     lockedPositions.length > 0 ? lockedPositions : undefined,
     undefined,
     {
-      disabledPositions: sandlotOn ? (gameWithSandlot.disabledPositions ?? []) : [],
-      extraOutfielder: sandlotOn ? !!gameWithSandlot.extraOutfielder : false,
+      disabledPositions: sandlotOn ? ((game.disabledPositions as string[] | null) ?? []) : [],
+      extraOutfielder: sandlotOn ? !!game.extraOutfielder : false,
+      inningsCount: gameInnings,
     },
   );
 
