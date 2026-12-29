@@ -4,8 +4,9 @@ import SessionProvider from "@/components/SessionProvider";
 import Navbar from "@/components/Navbar";
 
 export const metadata: Metadata = {
-  title: "Easy Game Manager",
-  description: "Easily manage your baseball games",
+  title: "Easy Game Manager — Fair play for every kid, time back for every coach",
+  description:
+    "Plan lineups, rotate positions, and track who's played where. Built for volunteer coaches and team parents. Baseball today, more sports coming soon.",
 };
 
 export default function RootLayout({
